@@ -1,0 +1,263 @@
+---
+# ─── Namespace ──────────────────────────────────────────────────────────────
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: soc-platform
+  labels:
+    app: soc-platform
+
+---
+# ─── ConfigMap ──────────────────────────────────────────────────────────────
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: soc-config
+  namespace: soc-platform
+data:
+  KAFKA_BOOTSTRAP_SERVERS: "kafka-service:9092"
+  KAFKA_TOPIC_RAW: "raw-logs"
+  KAFKA_TOPIC_FEATURES: "log-features"
+  ALERT_THRESHOLD: "0.5"
+  LOG_LEVEL: "INFO"
+  ELASTICSEARCH_URL: "http://elasticsearch-service:9200"
+
+---
+# ─── Secret ─────────────────────────────────────────────────────────────────
+apiVersion: v1
+kind: Secret
+metadata:
+  name: soc-secrets
+  namespace: soc-platform
+type: Opaque
+stringData:
+  DATABASE_URL: "postgresql://soc:socpass@postgres-service:5432/socdb"
+  API_KEY: "soc-prod-key-CHANGE-THIS"
+  POSTGRES_PASSWORD: "socpass"
+
+---
+# ─── API Deployment ─────────────────────────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: soc-api
+  namespace: soc-platform
+  labels:
+    app: soc-api
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: soc-api
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app: soc-api
+    spec:
+      containers:
+        - name: soc-api
+          image: your-registry/soc-api:latest
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: soc-config
+            - secretRef:
+                name: soc-secrets
+          env:
+            - name: MODEL_DIR
+              value: /app/mlops/model_registry
+          volumeMounts:
+            - name: model-registry
+              mountPath: /app/mlops/model_registry
+          resources:
+            requests:
+              memory: "512Mi"
+              cpu: "250m"
+            limits:
+              memory: "2Gi"
+              cpu: "1000m"
+          livenessProbe:
+            httpGet:
+              path: /system-health
+              port: 8000
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 10
+      volumes:
+        - name: model-registry
+          persistentVolumeClaim:
+            claimName: model-registry-pvc
+
+---
+# ─── API Service ────────────────────────────────────────────────────────────
+apiVersion: v1
+kind: Service
+metadata:
+  name: soc-api-service
+  namespace: soc-platform
+spec:
+  selector:
+    app: soc-api
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+  type: ClusterIP
+
+---
+# ─── API HorizontalPodAutoscaler ────────────────────────────────────────────
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: soc-api-hpa
+  namespace: soc-platform
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: soc-api
+  minReplicas: 2
+  maxReplicas: 8
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+
+---
+# ─── Feature Engineering Deployment ────────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: soc-feature-eng
+  namespace: soc-platform
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: soc-feature-eng
+  template:
+    metadata:
+      labels:
+        app: soc-feature-eng
+    spec:
+      containers:
+        - name: feature-eng
+          image: your-registry/soc-api:latest
+          command: ["python", "/app/services/feature-engineering/log_parser.py"]
+          envFrom:
+            - configMapRef:
+                name: soc-config
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "200m"
+            limits:
+              memory: "1Gi"
+              cpu: "500m"
+
+---
+# ─── Frontend Deployment ────────────────────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: soc-frontend
+  namespace: soc-platform
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: soc-frontend
+  template:
+    metadata:
+      labels:
+        app: soc-frontend
+    spec:
+      containers:
+        - name: frontend
+          image: your-registry/soc-frontend:latest
+          ports:
+            - containerPort: 80
+          resources:
+            requests:
+              memory: "64Mi"
+              cpu: "50m"
+            limits:
+              memory: "256Mi"
+              cpu: "200m"
+
+---
+# ─── Frontend Service ───────────────────────────────────────────────────────
+apiVersion: v1
+kind: Service
+metadata:
+  name: soc-frontend-service
+  namespace: soc-platform
+spec:
+  selector:
+    app: soc-frontend
+  ports:
+    - port: 80
+      targetPort: 80
+  type: ClusterIP
+
+---
+# ─── Ingress ────────────────────────────────────────────────────────────────
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: soc-ingress
+  namespace: soc-platform
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-body-size: "10m"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: soc.yourdomain.com
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: soc-api-service
+                port:
+                  number: 8000
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: soc-frontend-service
+                port:
+                  number: 80
+
+---
+# ─── PersistentVolumeClaim ──────────────────────────────────────────────────
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: model-registry-pvc
+  namespace: soc-platform
+spec:
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: 5Gi
+  storageClassName: standard

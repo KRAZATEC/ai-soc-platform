@@ -1,0 +1,70 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+.venv/
+*.egg-info/
+dist/
+build/
+.eggs/
+pip-wheel-metadata/
+
+# ML Models (large binary files — use model registry)
+mlops/model_registry/*.pkl
+mlops/model_registry/*.joblib
+!mlops/model_registry/.gitkeep
+
+# Datasets (too large for git — document download instructions)
+datasets/*.csv
+datasets/*.parquet
+datasets/*.gz
+!datasets/.gitkeep
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Node
+node_modules/
+frontend/react_dashboard/build/
+frontend/react_dashboard/.env.local
+
+# Docker volumes
+docker/postgres/data/
+docker/elasticsearch/data/
+
+# Logs
+*.log
+logs/
+
+# MLflow
+mlruns/
+mlflow.db
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Pytest
+.pytest_cache/
+.coverage
+htmlcov/
+
+# mypy
+.mypy_cache/
